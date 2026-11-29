@@ -29,7 +29,11 @@ On Windows, you can wake an ended Codex session or move one from your own termin
 
 Codex app and IDE helper requests do not become residents. Moving an app thread out leaves it in the app; it returns to the village when you start a new turn there.
 
-## What’s new in 0.22.2
+## What’s new in 0.22.3
+
+- **Resident rows fit cleanly in narrow panels.** When a session shows an app chip, a connection note, and a long rest time together, the connection note sits on its own subline so the app chip and time stay readable inside the sidebar.
+- **Accurate live model and mode with queued Antigravity messages.** The model and permission chips keep reading Antigravity CLI's live status line cleanly when queued-message hints or artifact review counts appear in narrow or wide terminals.
+- **Clean official wardrobe pack loading at startup.** Official wardrobe packs open their sealed files before the village checks them at startup and on plan or wallet changes, avoiding false missing-pack warnings and keeping revoked packs out of the wardrobe right away.
 
 - **Working sessions stay active while commands run.** Antigravity CLI, Claude Code, Codex, Grok Build, and OpenCode sessions stay **Working** in **Messages** and on the walking resident while terminal commands and background tasks run.
 - **Model, effort, and permission chips stay in sync.** The chips above the message box read each agent's live terminal footer and saved settings before and during a conversation on Mac and Windows, without reverting after you pick a value.
