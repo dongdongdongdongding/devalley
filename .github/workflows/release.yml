@@ -350,8 +350,11 @@ jobs:
     env:
       STATE: ${{ needs.check.outputs.state }}
     steps:
+      # Why ref: main: without it actions/checkout pins GITHUB_SHA from when the run was queued,
+      # so the second platform of a pair (or a rerun after main moved) pushes from a stale parent.
       - uses: actions/checkout@v4
         with:
+          ref: main
           path: page
       - name: Get the page and the upload script from the source
         uses: actions/checkout@v4
@@ -409,24 +412,39 @@ jobs:
       # version is kept in its own file, .release-version (the last commit's subject before it).
       - name: Bring the download page up to date
         run: |
-          shown=$(cat page/.release-version 2>/dev/null || git -C page log -1 --format=%s | sed -n 's/^Devalley \([0-9.]*\)$/\1/p')
-          if [ -n "$shown" ] && [ "$(printf '%s\n%s\n' "$shown" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
-            echo "The download page is from $shown, newer than $VERSION: left as it is."
-            exit 0
-          fi
-          rsync -a --delete --exclude .git --exclude .github --exclude .release-version core/public/ page/
-          echo "$VERSION" > page/.release-version
-          rm -rf core
-          cd page
-          git add -A
-          if git diff --cached --quiet; then
-            echo "The download page is already up to date."
-          else
-            git -c user.name='github-actions[bot]' \
+          # Why fetch inside a retry loop too: Upload to devalley.app takes several seconds after
+          # the checkout, and the fallback workflow in the source repository does not share this
+          # repository's concurrency lock.
+          pushed=0
+          for attempt in 1 2 3; do
+            [ "$attempt" -eq 1 ] || sleep "$attempt"
+            git -C page fetch --depth=1 -q origin main
+            git -C page checkout -q -B main FETCH_HEAD
+            git -C page clean -fdq
+            shown=$(cat page/.release-version 2>/dev/null || git -C page log -1 --format=%s | sed -n 's/^Devalley \([0-9.]*\)$/\1/p')
+            if [ -n "$shown" ] && [ "$(printf '%s\n%s\n' "$shown" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+              echo "The download page is from $shown, newer than $VERSION: left as it is."
+              pushed=1
+              break
+            fi
+            rsync -ac --delete --exclude .git --exclude .github --exclude .release-version core/public/ page/
+            echo "$VERSION" > page/.release-version
+            git -C page add -A
+            if git -C page diff --cached --quiet; then
+              echo "The download page is already up to date."
+              pushed=1
+              break
+            fi
+            git -C page -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -q -m "Devalley $VERSION"
-            git push -q
-          fi
+            if git -C page push -q origin HEAD:main; then
+              pushed=1
+              break
+            fi
+          done
+          rm -rf core
+          [ "$pushed" = 1 ] || { echo "Failed to update the download page after 3 attempts" >&2; exit 1; }
       # One release page per version: the first platform's run makes it, the other's rewrites it
       # with both, from the platforms the root latest.json has at this version (installers/version.json).
       - name: Publish the release notes
