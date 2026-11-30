@@ -29,7 +29,12 @@ On Windows, you can wake an ended Codex session or move one from your own termin
 
 Codex app and IDE helper requests do not become residents. Moving an app thread out leaves it in the app; it returns to the village when you start a new turn there.
 
-## What’s new in 0.22.4
+## What’s new in 0.22.5
+
+- **Answer Antigravity App and IDE questions and approvals in the village.** Command and file approvals, prompts, and multiple-choice questions inside Antigravity App and IDE now appear on resident cards and in Messages so you can allow, always allow, deny, or answer from either place.
+- **Steady Working and Needs you states for Antigravity App and IDE.** Antigravity App and IDE sessions stay synchronized with live app runs and pending approvals instead of dropping to Resting during long waits, keeping resident cards and Messages headers aligned.
+- **Reliable tray and globe menus on Windows.** Clicking the Windows tray icon or right-clicking the globe opens the menu in front with keyboard focus, responds to every item even when the floating globe is hidden, and closes cleanly on a second click.
+- **Cleaner unused usage timers and external setting labels.** Unused usage limits no longer show “resets in 0m”, and **Changes made by Devalley** names the real program (Copilot CLI, Codex, Antigravity, OpenCode, Git) for nested config files.
 
 - **Background subagents appear as child threads.** Antigravity, Claude Code, Codex, and Grok Build background subagents show as nested threads under their parent resident with read-only transcripts, while keeping the parent resident Working.
 - **Send and receive with Antigravity and Codex app sessions.** Antigravity App and IDE sessions appear right away with live transcripts and reply or stop controls, while Codex app threads wake without stealing focus and surface pending questions in the waiting badge.
@@ -119,8 +124,8 @@ Devalley follows other agent CLIs the same way, from every folder and terminal:
 
 Several Antigravity CLI sessions in one folder keep separate conversations. Until Devalley can
 identify a session's current conversation, read its messages in its terminal. Antigravity App and
-IDE sessions join the village with live conversations, reply, and stop controls directly in
-Messages.
+IDE sessions join the village with live conversations, reply and stop controls, and questions and
+approvals you can answer from resident cards or Messages.
 
 | Agent                   | How it joins the village                                              | Answer its permission requests in the village                                                                                                                   |
 | ----------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
