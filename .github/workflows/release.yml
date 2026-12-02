@@ -67,15 +67,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
-      os: ${{ steps.platform.outputs.os }}
+      targets: ${{ steps.targets.outputs.targets }}
       state: ${{ steps.state.outputs.state }}
     steps:
       - id: platform
         name: The platform
         run: |
           case "$PLATFORM" in
-            mac) echo 'os=["macos-latest"]' >> "$GITHUB_OUTPUT" ;;
-            windows) echo 'os=["windows-latest"]' >> "$GITHUB_OUTPUT" ;;
+            mac|windows) ;;
             *) echo "platform must be mac or windows, not '$PLATFORM': one run releases one platform" >&2; exit 1 ;;
           esac
       - name: Get the version and the upload script from the source
@@ -87,6 +86,7 @@ jobs:
           path: core
           sparse-checkout: |
             package.json
+            apps/desktop/scripts/pack-dist.mjs
             scripts/build/release-upload.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -106,6 +106,23 @@ jobs:
         if: ${{ inputs.tools_ref != '' }}
         shell: bash
         run: cp tools/scripts/build/release-upload.mjs core/scripts/build/release-upload.mjs
+      - id: targets
+        name: The build targets for the platform
+        run: |
+          case "$PLATFORM" in
+            windows)
+              echo 'targets=[{"os":"windows-latest","arch":"x64","triple":"x86_64-pc-windows-msvc"}]' >> "$GITHUB_OUTPUT"
+              ;;
+            mac)
+              # Tags with pack-dist.mjs (DEVALLEY_DIST_ARCH) build, sign, notarize and check arm64
+              # and x64 on two Mac runners in parallel; earlier tags build both on one runner.
+              if [ -f core/apps/desktop/scripts/pack-dist.mjs ]; then
+                echo 'targets=[{"os":"macos-latest","arch":"arm64","triple":"aarch64-apple-darwin"},{"os":"macos-latest","arch":"x64","triple":"x86_64-apple-darwin"}]' >> "$GITHUB_OUTPUT"
+              else
+                echo 'targets=[{"os":"macos-latest","arch":"all","triple":""}]' >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+          esac
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -136,7 +153,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        os: ${{ fromJSON(needs.check.outputs.os) }}
+        include: ${{ fromJSON(needs.check.outputs.targets) }}
     runs-on: ${{ matrix.os }}
     steps:
       - name: Get the source
@@ -150,13 +167,59 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: core/package-lock.json
+      - name: Electron's downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('core/package-lock.json') }}
+          restore-keys: |
+            electron-${{ runner.os }}-${{ matrix.arch }}-
+            electron-${{ runner.os }}-
+      # The compiled tmux the Mac app carries (apps/desktop/scripts/tmux-binary.mjs): keyed by the
+      # pinned sources, options, arch and this runner's clang and SDK, so a matching runner skips
+      # compiling libevent, utf8proc, jemalloc and tmux from source.
+      - id: tmux_key
+        name: The Mac's tmux cache key
+        if: runner.os == 'macOS'
+        shell: bash
+        working-directory: core
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+        run: |
+          if [ ! -f apps/desktop/scripts/tmux-binary.mjs ] || ! grep -q tmuxCacheKey apps/desktop/scripts/tmux-binary.mjs; then
+            exit 0
+          fi
+          key=$(node --input-type=module -e '
+            import { TMUX_TARGETS, tmuxCacheKey, tmuxToolchain } from "./apps/desktop/scripts/tmux-binary.mjs";
+            const toolchain = tmuxToolchain();
+            if (!toolchain.clang || !toolchain.sdk) process.exit(0);
+            const arches = process.env.MATRIX_ARCH === "all"
+              ? Object.values(TMUX_TARGETS.darwin.arches)
+              : [TMUX_TARGETS.darwin.arches[process.env.MATRIX_ARCH]];
+            console.log(arches.map((arch) => `${arch}-${tmuxCacheKey({ arch, toolchain })}`).join("+"));
+          ')
+          if [ -n "$key" ]; then echo "key=$key" >> "$GITHUB_OUTPUT"; fi
+      - name: The Mac's compiled tmux
+        if: runner.os == 'macOS' && steps.tmux_key.outputs.key != ''
+        uses: actions/cache@v4
+        with:
+          path: |
+            core/apps/desktop/stage/tmux-cache
+            core/apps/desktop/stage/tmux-src/downloads
+          key: tmux-${{ runner.os }}-${{ steps.tmux_key.outputs.key }}
       # The Rust devalley each app ships beside its CLI (the source's docs/dev-guide.md, "Rust
       # CLI"): the Mac app's Resources/cli/bin/devalley for `devalley run` and `devalley mcp`, the
       # Windows app's resources/cli/bin/devalley.exe for the same. The toolchain the source's
-      # rust-toolchain.toml pins, through the runner's rustup, with both Mac targets, as one Mac
-      # job builds the Apple silicon and the Intel app, and Windows' x64 (MSVC: the runner's Visual
-      # Studio links it). A tag from before the Cargo workspace skips all of it; a tag whose Windows
-      # app ships no binary (before 0.21.x's Windows half) has no Windows target in the desktop
+      # rust-toolchain.toml pins, through the runner's rustup, with this job's target (two parallel
+      # Mac jobs build arm64 and x64 apart; older tags fall back to both on one runner) and Windows'
+      # x64 (MSVC: the runner's Visual Studio links it). A tag from before the Cargo workspace skips
+      # all of it; a tag whose Windows app ships no binary has no Windows target in the desktop
       # build, which then packs none.
       - name: The Rust toolchain
         shell: bash
@@ -164,7 +227,9 @@ jobs:
         run: |
           if [ ! -f rust-toolchain.toml ]; then exit 0; fi
           rustup toolchain install
-          if [ "$RUNNER_OS" = macOS ]; then
+          if [ -n "${{ matrix.triple }}" ]; then
+            rustup target add "${{ matrix.triple }}"
+          elif [ "$RUNNER_OS" = macOS ]; then
             rustup target add aarch64-apple-darwin x86_64-apple-darwin
           else
             rustup target add x86_64-pc-windows-msvc
@@ -177,10 +242,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             core/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-
+          key: cargo-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('core/rust-toolchain.toml', 'core/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ matrix.arch }}-
+            cargo-${{ runner.os }}-
       # Why before the installers: the desktop build stages target/<triple>/release/devalley for
-      # each architecture into the app (the desktop's stage-rust.mjs) and finds it built.
+      # this job's architecture into the app (the desktop's stage-rust.mjs) and finds it built.
       - name: Build the Rust devalley
         shell: bash
         working-directory: core
@@ -188,7 +255,9 @@ jobs:
           if [ ! -f Cargo.toml ]; then exit 0; fi
           quiet() { "$@" > "$RUNNER_TEMP/rust.log" 2>&1 || { tail -n 30 "$RUNNER_TEMP/rust.log"; exit 1; }; }
           if [ "$RUNNER_OS" = macOS ]; then
-            for triple in aarch64-apple-darwin x86_64-apple-darwin; do
+            triples="${{ matrix.triple }}"
+            [ -n "$triples" ] || triples="aarch64-apple-darwin x86_64-apple-darwin"
+            for triple in $triples; do
               quiet cargo build --release --locked -p devalley-cli --target "$triple"
               echo "$triple: $(lipo -archs "target/$triple/release/devalley")"
             done
@@ -245,6 +314,10 @@ jobs:
           # Why only with a lockfile here: before the move the app had one of its own; now the root's
           # npm ci (workspaces) has installed it already.
           if [ -f package-lock.json ]; then quiet npm ci --no-audit --no-fund; fi
+          dist_arch=""
+          if [ "${{ matrix.arch }}" != "all" ] && [ -f scripts/pack-dist.mjs ]; then
+            dist_arch="${{ matrix.arch }}"
+          fi
           if [ "$RUNNER_OS" = macOS ]; then
             # Why a keychain of our own, not CSC_LINK: electron-builder 26.15 unlocks the keychain it
             # makes for CSC_LINK with the certificate's password (set-key-partition-list -k), which
@@ -263,36 +336,47 @@ jobs:
             printf '%s' "$api_key" > "$RUNNER_TEMP/AuthKey.p8"
             quiet env CSC_KEYCHAIN="$keychain" \
               APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8" APPLE_API_KEY_ID="$key_id" \
-              APPLE_API_ISSUER="$issuer" DEVALLEY_EXPECT_NOTARIZED=1 npm run dist
+              APPLE_API_ISSUER="$issuer" DEVALLEY_EXPECT_NOTARIZED=1 \
+              DEVALLEY_DIST_ARCH="$dist_arch" npm run dist
             rm -f "$RUNNER_TEMP/AuthKey.p8"
             security delete-keychain "$keychain"
             unset keychain_password
           else
-            quiet env CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist
+            quiet env CSC_IDENTITY_AUTO_DISCOVERY=false DEVALLEY_DIST_ARCH="$dist_arch" npm run dist
           fi
           unset cert cert_password api_key
           if [ "$RUNNER_OS" = Windows ]; then
-            cli=release/win-unpacked/resources/cli
+            node -e "if (typeof require('./release/win-unpacked/resources/cli/node_modules/@lydell/node-pty').spawn !== 'function') process.exit(1)"
+          elif [ "${{ matrix.arch }}" = x64 ]; then
+            ELECTRON_RUN_AS_NODE=1 ./release/mac/Devalley.app/Contents/MacOS/Devalley -e "if (typeof require('./release/mac/Devalley.app/Contents/Resources/cli/node_modules/@lydell/node-pty').spawn !== 'function') process.exit(1)"
           else
-            cli=release/mac-arm64/Devalley.app/Contents/Resources/cli
+            node -e "if (typeof require('./release/mac-arm64/Devalley.app/Contents/Resources/cli/node_modules/@lydell/node-pty').spawn !== 'function') process.exit(1)"
           fi
-          node -e "if (typeof require('./$cli/node_modules/@lydell/node-pty').spawn !== 'function') process.exit(1)"
           shopt -s nullglob
           for file in release/*.exe release/*.dmg; do basename "$file"; done
       # Why after the build as well as check-release: each Mac app must carry the binary for its own
       # architecture (an Intel app with an Apple silicon binary would fall back to Node for good),
-      # and the Apple silicon one must answer this version, as the daemon's start check asks.
+      # and must answer this version, as the daemon's start check asks.
       - name: Check the Rust devalley in the Mac apps
         if: runner.os == 'macOS'
         shell: bash
         run: |
           if [ ! -f core/Cargo.toml ]; then exit 0; fi
-          for pair in release/mac-arm64/Devalley.app:arm64 release/mac/Devalley.app:x86_64; do
+          case "${{ matrix.arch }}" in
+            arm64) pairs="release/mac-arm64/Devalley.app:arm64" ;;
+            x64) pairs="release/mac/Devalley.app:x86_64" ;;
+            *) pairs="release/mac-arm64/Devalley.app:arm64 release/mac/Devalley.app:x86_64" ;;
+          esac
+          for pair in $pairs; do
             app="$(dirname "$RELEASE_DIR")/${pair%:*}"
             archs=$(lipo -archs "$app/Contents/Resources/cli/bin/devalley")
             [ "$archs" = "${pair##*:}" ] || { echo "${pair%:*} carries a devalley for $archs" >&2; exit 1; }
           done
-          answer=$("$(dirname "$RELEASE_DIR")/release/mac-arm64/Devalley.app/Contents/Resources/cli/bin/devalley" --version)
+          if [ "${{ matrix.arch }}" = x64 ]; then
+            answer=$(arch -x86_64 "$(dirname "$RELEASE_DIR")/release/mac/Devalley.app/Contents/Resources/cli/bin/devalley" --version)
+          else
+            answer=$("$(dirname "$RELEASE_DIR")/release/mac-arm64/Devalley.app/Contents/Resources/cli/bin/devalley" --version)
+          fi
           [ "$answer" = "$VERSION" ] || { echo "the Rust devalley answers $answer, not $VERSION" >&2; exit 1; }
       # Why: the Windows app must carry devalley.exe and it must answer this version, as the
       # daemon's start check asks (a tag whose desktop build packs none for Windows skips this).
@@ -319,9 +403,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.dry_run }}
         with:
-          name: installers-${{ matrix.os }}
+          name: installers-${{ matrix.os }}-${{ matrix.arch }}
           # The feed (latest.yml) and the setup exe's blockmap come from the Windows build, the dmgs
-          # from the Mac's (a run builds one of the two); the upload script needs them beside the installers. Why one folder: upload-artifact roots
+          # from the two Mac jobs (a run builds one platform); the upload script needs them beside the installers. Why one folder: upload-artifact roots
           # the artifact at the deepest folder all its paths share, existing or not, and the upload
           # script reads the files from its top (scripts/check/__tests__/public-release.test.mjs).
           path: |
