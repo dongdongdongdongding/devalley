@@ -33,10 +33,16 @@ On Windows, you can wake an ended Codex session or move one from your own termin
 
 Codex app and IDE helper requests do not become residents. Moving an app thread out leaves it in the app; it returns to the village when you start a new turn there.
 
+## What’s new in 0.23.2
+
+- **The globe counts residents.** Residents at work are counted at the foot of the globe and waiting ones on its orange badge, even when an account runs out; usage stays in the line under the globe and its panel.
+- **Helpers on one strip over their conversation.** An agent’s subagents never come as residents: over its conversation they sit on one strip that scrolls sideways and open in a window drawn like the conversation, and under its row only the ones at work show. A line the village can’t read no longer hides the others.
+- **Paths in answers that work.** File and folder paths in answers are found with spaces, Korean endings, ~/, file:// links and brackets; a right-click on one shows Open, Show in Finder and Copy path, a folder opens itself, and photos and videos outside the project preview.
+
 ## What’s new in 0.23.1
 
 - **Helpers stay in their conversation.** An agent’s subagents no longer come as new or walking residents: each shows as a line with its task under the conversation that started it, and opens there to its steps and answer.
-- **See-through on Windows, usage by number.** On Windows the conversation window and Settings let the desktop show through; near a limit the globe shows how much the account has used, and its list uses the same state chips as the conversation window.
+- **See-through on Windows.** On Windows the conversation window and Settings let the desktop show through, and the globe’s list uses the same state chips as the conversation window.
 
 ## What’s new in 0.23.0
 
@@ -415,7 +421,7 @@ For GitHub or Vercel, follow the link in **Settings → Integrations** to make a
 
 ## On your desktop
 
-Click the globe once to see who is waiting for you. The orange badge counts requests. Check the status panel for unread replies. A red ring means an agent is close to its usage limit. The oldest request opens first. Choose **Turn on** to answer eligible permission requests here, or **Terminal only** to answer them in the terminal. Turning this on does not approve a request. Read the command and choose how to respond. A successful answer brings up the next request. For a single-choice question, click an option or focus an option and press its number (1–9) to send it. **Write an answer** opens the conversation.
+Click the globe once to see who is waiting for you. The orange badge counts requests, and the number at its foot counts residents at work. Check the status panel for unread replies, and the usage line under the globe for usage. The oldest request opens first. Choose **Turn on** to answer eligible permission requests here, or **Terminal only** to answer them in the terminal. Turning this on does not approve a request. Read the command and choose how to respond. A successful answer brings up the next request. For a single-choice question, click an option or focus an option and press its number (1–9) to send it. **Write an answer** opens the conversation.
 
 **Find a resident** searches names, projects and tasks. Resting residents and those marked **Off** share one folded row. Usage, **New chat** and **Open messages** are at the bottom. Press Esc to leave search or close the panel. Hover over the globe for conversations, agents, usage and settings.
 
